@@ -1,0 +1,86 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.dsp_core.specs.Lanes use clane_f32, lane_f32
+from Rattle.dsp_core.specs.Lemmas.Canon use canon, le_canon_l, le_canon_r
+from Rattle.dsp_core.specs.Lemmas.SimdLanes use elem_lane_f32
+use Rattle.radeonrays_sdk_base.crate.needs
+from Rattle.radeonrays_sdk_base.specs use aabb_hit_flag, aabb_slab_t0, aabb_slab_t1
+from RattleIeee.Compare use le
+from RattleIeee.Float use canonicalize
+from native.List use elements, get_or, length-set, set
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ◌≡◌
+
+pub ruleset default_tactic = (with_elements, auto, canon, elements, length-set)
+
+pub aabb_intersect_slab_f32_scalar-returns {𝓁} : needs.aabb_intersect_slab_f32_scalar-returns-goal {𝓁}
+aabb_intersect_slab_f32_scalar-returns known =
+    let a = known.args in
+    let t0s = aabb_slab_t0 a.pmin_x a.pmin_y a.pmin_z a.pmax_x a.pmax_y a.pmax_z a.idx a.idy a.idz a.iox a.ioy a.ioz a.min_t in
+    let t1s = aabb_slab_t1 a.pmin_x a.pmin_y a.pmin_z a.pmax_x a.pmax_y a.pmax_z a.idx a.idy a.idz a.iox a.ioy a.ioz a.max_t in
+    let ht0 : canonicalize known.aabb_max32-t0.result ≡ canonicalize t0s =
+        grind only (canon, known.mul32.ensures.value, known.mul32-2.ensures.value, known.mul32-3.ensures.value,
+                    known.mul32-4.ensures.value, known.mul32-5.ensures.value, known.mul32-6.ensures.value,
+                    known.add32-fx.ensures.value, known.add32-fy.ensures.value, known.add32-fz.ensures.value,
+                    known.add32-nx.ensures.value, known.add32-ny.ensures.value, known.add32-nz.ensures.value,
+                    known.aabb_min32-txmin.ensures.value, known.aabb_min32-tymin.ensures.value, known.aabb_min32-tzmin.ensures.value,
+                    known.aabb_max32.ensures.value, known.aabb_max32-2.ensures.value, known.aabb_max32-t0.ensures.value) in
+    let ht1 : canonicalize known.aabb_min32-t1.result ≡ canonicalize t1s =
+        grind only (canon, known.mul32.ensures.value, known.mul32-2.ensures.value, known.mul32-3.ensures.value,
+                    known.mul32-4.ensures.value, known.mul32-5.ensures.value, known.mul32-6.ensures.value,
+                    known.add32-fx.ensures.value, known.add32-fy.ensures.value, known.add32-fz.ensures.value,
+                    known.add32-nx.ensures.value, known.add32-ny.ensures.value, known.add32-nz.ensures.value,
+                    known.aabb_max32-txmax.ensures.value, known.aabb_max32-tymax.ensures.value, known.aabb_max32-tzmax.ensures.value,
+                    known.aabb_min32.ensures.value, known.aabb_min32-2.ensures.value, known.aabb_min32-t1.ensures.value) in
+    let hle : le known.aabb_max32-t0.result known.aabb_min32-t1.result ≡ le t0s t1s =
+        grind only (le_canon_l, le_canon_r, ht0, ht1) in
+    ( ht0
+    , ht1
+    , elim known.if-t0-t1.branch [
+        | inl way ↦ grind_qf only (hle, way.if-t0-t1.is, way.hit-is)
+        | inr way ↦ grind_qf only (hle, way.if-t0-t1.is, way.hit-is)
+      ]
+    )
+
+pub aabb_intersect_slab_f32_batch_base-slab_base-preserved {𝓁} : needs.aabb_intersect_slab_f32_batch_base-slab_base-preserved-goal {𝓁}
+aabb_intersect_slab_f32_batch_base-slab_base-preserved known =
+    let i = known.slab_base.i in
+    let prev = known.slab_base.invariant.4 in
+    let r = known.aabb_intersect_slab_f32_scalar-t0.result in
+    ( omega
+    , omega (length-set known.slab_base.t0_out i r.0)
+    , omega (length-set known.slab_base.t1_out i r.1)
+    , omega (length-set known.slab_base.hit_out i r.2)
+    , λ k hlt.
+        let c : (k < i) ⊎ (k ≡ i) = omega in
+        elim c [
+          | inl lt_i ↦
+              let p = prev k lt_i in
+              ( grind only (elements, p.0, lt_i)
+              , grind only (elements, p.1, lt_i)
+              , grind only (elements, p.2, lt_i)
+              )
+          | inr eq_i ↦
+              let hs = known.aabb_intersect_slab_f32_scalar-t0.ensures.value in
+              let ht0 : lane_f32 (set known.slab_base.t0_out i r.0) k ≡ r.0 =
+                  grind only (elements, eq_i, known.slab_base.invariant.1, known.slab_base-test.is) in
+              let ht1 : lane_f32 (set known.slab_base.t1_out i r.1) k ≡ r.1 =
+                  grind only (elements, eq_i, known.slab_base.invariant.2, known.slab_base-test.is) in
+              let hh : get_or (set known.slab_base.hit_out i r.2) k 0 ≡ r.2 =
+                  grind only (elements, eq_i, known.slab_base.invariant.3, known.slab_base-test.is) in
+              let ex0 = elem_lane_f32 known.args.pmin_x.now i k known.element-pmin_x.value eq_i known.element-pmin_x.is in
+              let ey0 = elem_lane_f32 known.args.pmin_y.now i k known.element-pmin_y.value eq_i known.element-pmin_y.is in
+              let ez0 = elem_lane_f32 known.args.pmin_z.now i k known.element-pmin_z.value eq_i known.element-pmin_z.is in
+              let ex1 = elem_lane_f32 known.args.pmax_x.now i k known.element-pmax_x.value eq_i known.element-pmax_x.is in
+              let ey1 = elem_lane_f32 known.args.pmax_y.now i k known.element-pmax_y.value eq_i known.element-pmax_y.is in
+              let ez1 = elem_lane_f32 known.args.pmax_z.now i k known.element-pmax_z.value eq_i known.element-pmax_z.is in
+              ( grind_qf only (ap canonicalize ht0, hs.0, ex0, ey0, ez0, ex1, ey1, ez1)
+              , grind_qf only (ap canonicalize ht1, hs.1, ex0, ey0, ez0, ex1, ey1, ez1)
+              , grind_qf only (hh, hs.2, ex0, ey0, ez0, ex1, ey1, ez1)
+              )
+        ]
+    )

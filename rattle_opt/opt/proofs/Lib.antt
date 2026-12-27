@@ -1,0 +1,172 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.core.specs.Numbers.Simd use bools
+from Rattle.dsp_core.specs.Lanes use clane_f32, lane_f32
+from Rattle.dsp_core.specs.Lemmas.Canon use canon, le_canon_l, le_canon_r
+from Rattle.dsp_core.specs.Lemmas.IntSimdLanes use u_select_lane
+from Rattle.dsp_core.specs.Lemmas.SimdLanes use
+    elem_lane_f32, simd_add_cr, simd_le, simd_lt, simd_mul, simd_select, splat_lane_eq, u_splat_lane
+use Rattle.radeonrays_sdk_opt.crate.needs
+from Rattle.radeonrays_sdk_opt.specs use aabb_hit_flag, aabb_slab_t0, aabb_slab_t1
+from RattleIeee.Compare use le as fle, lt as flt
+from RattleIeee.Float use canonicalize
+from native.List use elements, get_or, length, length-set, length-zip_with, set
+from std.Bool use cond
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (with_elements, auto, canon, elements, length-set)
+
+pub aabb_min_f32x8-returns {𝓁} : needs.aabb_min_f32x8-returns-goal {𝓁}
+aabb_min_f32x8-returns known l lt =
+    let hm = simd_lt known.args.b known.args.a known.simd_lt.result l known.simd_lt.ensures.value omega omega in
+    let hl = ap length known.simd_lt.ensures.value ∙ length-zip_with flt known.args.b known.args.a in
+    let hs = simd_select known.simd_lt.result known.args.b known.args.a known.select.result l known.select.ensures.value (omega hl) omega omega in
+    hs ∙ ap (λ b. cond b (lane_f32 known.args.b l) (lane_f32 known.args.a l)) hm
+
+pub aabb_max_f32x8-returns {𝓁} : needs.aabb_max_f32x8-returns-goal {𝓁}
+aabb_max_f32x8-returns known l lt =
+    let hm = simd_lt known.args.a known.args.b known.simd_lt.result l known.simd_lt.ensures.value omega omega in
+    let hl = ap length known.simd_lt.ensures.value ∙ length-zip_with flt known.args.a known.args.b in
+    let hs = simd_select known.simd_lt.result known.args.b known.args.a known.select.result l known.select.ensures.value (omega hl) omega omega in
+    hs ∙ ap (λ b. cond b (lane_f32 known.args.b l) (lane_f32 known.args.a l)) hm
+
+pub aabb_intersect_slab_f32x8-returns {𝓁} : needs.aabb_intersect_slab_f32x8-returns-goal {𝓁}
+aabb_intersect_slab_f32x8-returns known l lt =
+    let a = known.args in
+    let m1 = simd_mul a.pmax_x a.vidx known.mul.result l known.mul.ensures.value omega omega in
+    let m2 = simd_mul a.pmax_y a.vidy known.mul-2.result l known.mul-2.ensures.value omega omega in
+    let m3 = simd_mul a.pmax_z a.vidz known.mul-3.result l known.mul-3.ensures.value omega omega in
+    let m4 = simd_mul a.pmin_x a.vidx known.mul-4.result l known.mul-4.ensures.value omega omega in
+    let m5 = simd_mul a.pmin_y a.vidy known.mul-5.result l known.mul-5.ensures.value omega omega in
+    let m6 = simd_mul a.pmin_z a.vidz known.mul-6.result l known.mul-6.ensures.value omega omega in
+    let fx = simd_add_cr known.mul.result a.viox known.add-fx.result l known.add-fx.ensures.value omega omega in
+    let fy = simd_add_cr known.mul-2.result a.vioy known.add-fy.result l known.add-fy.ensures.value omega omega in
+    let fz = simd_add_cr known.mul-3.result a.vioz known.add-fz.result l known.add-fz.ensures.value omega omega in
+    let nx = simd_add_cr known.mul-4.result a.viox known.add-nx.result l known.add-nx.ensures.value omega omega in
+    let ny = simd_add_cr known.mul-5.result a.vioy known.add-ny.result l known.add-ny.ensures.value omega omega in
+    let nz = simd_add_cr known.mul-6.result a.vioz known.add-nz.result l known.add-nz.ensures.value omega omega in
+    let t0s = aabb_slab_t0
+        (lane_f32 a.pmin_x l) (lane_f32 a.pmin_y l) (lane_f32 a.pmin_z l)
+        (lane_f32 a.pmax_x l) (lane_f32 a.pmax_y l) (lane_f32 a.pmax_z l)
+        (lane_f32 a.vidx l) (lane_f32 a.vidy l) (lane_f32 a.vidz l)
+        (lane_f32 a.viox l) (lane_f32 a.vioy l) (lane_f32 a.vioz l)
+        (lane_f32 a.vmin_t l) in
+    let t1s = aabb_slab_t1
+        (lane_f32 a.pmin_x l) (lane_f32 a.pmin_y l) (lane_f32 a.pmin_z l)
+        (lane_f32 a.pmax_x l) (lane_f32 a.pmax_y l) (lane_f32 a.pmax_z l)
+        (lane_f32 a.vidx l) (lane_f32 a.vidy l) (lane_f32 a.vidz l)
+        (lane_f32 a.viox l) (lane_f32 a.vioy l) (lane_f32 a.vioz l)
+        (lane_f32 a.vmax_t l) in
+    let ht0 : clane_f32 known.aabb_max_f32x8-t0.result l ≡ canonicalize t0s =
+        grind only (canon, m1, m2, m3, m4, m5, m6, fx, fy, fz, nx, ny, nz,
+            known.aabb_min_f32x8-txmin.ensures.value l lt,
+            known.aabb_min_f32x8-tymin.ensures.value l lt,
+            known.aabb_min_f32x8-tzmin.ensures.value l lt,
+            known.aabb_max_f32x8.ensures.value l lt,
+            known.aabb_max_f32x8-2.ensures.value l lt,
+            known.aabb_max_f32x8-t0.ensures.value l lt) in
+    let ht1 : clane_f32 known.aabb_min_f32x8-t1.result l ≡ canonicalize t1s =
+        grind only (canon, m1, m2, m3, m4, m5, m6, fx, fy, fz, nx, ny, nz,
+            known.aabb_max_f32x8-txmax.ensures.value l lt,
+            known.aabb_max_f32x8-tymax.ensures.value l lt,
+            known.aabb_max_f32x8-tzmax.ensures.value l lt,
+            known.aabb_min_f32x8.ensures.value l lt,
+            known.aabb_min_f32x8-2.ensures.value l lt,
+            known.aabb_min_f32x8-t1.ensures.value l lt) in
+    let hle_m = simd_le known.aabb_max_f32x8-t0.result known.aabb_min_f32x8-t1.result known.simd_le.result l known.simd_le.ensures.value omega omega in
+    let hml = ap length known.simd_le.ensures.value ∙ length-zip_with fle known.aabb_max_f32x8-t0.result known.aabb_min_f32x8-t1.result in
+    let hsel = u_select_lane known.simd_le.result a.u_one a.u_zero known.select-hit.result l known.select-hit.ensures.value (omega hml) omega omega in
+    let h1 = known.requires.0 l lt in
+    let h0 = known.requires.1 l lt in
+    let hcmp : fle (lane_f32 known.aabb_max_f32x8-t0.result l) (lane_f32 known.aabb_min_f32x8-t1.result l) ≡ fle t0s t1s =
+        grind only (le_canon_l, le_canon_r, ht0, ht1) in
+    ( ht0
+    , ht1
+    , grind_qf only (hsel, hle_m, h1, h0, hcmp)
+    )
+
+pub aabb_intersect_slab_f32_batch_opt-slab_opt_main-preserved {𝓁} : needs.aabb_intersect_slab_f32_batch_opt-slab_opt_main-preserved-goal {𝓁}
+aabb_intersect_slab_f32_batch_opt-slab_opt_main-preserved known =
+    let i = known.slab_opt_main.i in
+    let prev = known.slab_opt_main.invariant.4 in
+    ( omega, omega, omega, omega, λ k hlt.
+        let c : (k < i) ⊎ (i ≤ k) = omega in
+        elim c [
+          | inl lt_i ↦
+              let p = prev k lt_i in
+              ( ap canonicalize (known.store_f32x8.ensures.before k lt_i) ∙ p.0
+              , ap canonicalize (known.store_f32x8-2.ensures.before k lt_i) ∙ p.1
+              , known.store_u32x8.ensures.before k lt_i ∙ p.2
+              )
+          | inr ge_i ↦
+              let l = k - i in
+              let hl : l < 8 = omega in
+              let hk : i + l ≡ k = omega only ge_i in
+              let hst0 = ap (λ idx. clane_f32 known.borrow-store_f32x8.new idx) (sym hk) ∙ ap canonicalize (known.store_f32x8.ensures.inside l hl) in
+              let hst1 = ap (λ idx. clane_f32 known.borrow-store_f32x8-2.new idx) (sym hk) ∙ ap canonicalize (known.store_f32x8-2.ensures.inside l hl) in
+              let hsth = ap (λ idx. get_or known.borrow-store_u32x8.new idx 0) (sym hk) ∙ known.store_u32x8.ensures.inside l hl in
+              let hres = known.aabb_intersect_slab_f32x8-vt0.ensures.value l hl in
+              let l1 = known.load_f32x8.ensures.value l hl ∙ ap (lane_f32 known.args.pmin_x.now) hk in
+              let l2 = known.load_f32x8-2.ensures.value l hl ∙ ap (lane_f32 known.args.pmin_y.now) hk in
+              let l3 = known.load_f32x8-3.ensures.value l hl ∙ ap (lane_f32 known.args.pmin_z.now) hk in
+              let l4 = known.load_f32x8-4.ensures.value l hl ∙ ap (lane_f32 known.args.pmax_x.now) hk in
+              let l5 = known.load_f32x8-5.ensures.value l hl ∙ ap (lane_f32 known.args.pmax_y.now) hk in
+              let l6 = known.load_f32x8-6.ensures.value l hl ∙ ap (lane_f32 known.args.pmax_z.now) hk in
+              let s1 = splat_lane_eq 8 known.args.idx known.splat-vidx.result l known.splat-vidx.ensures.value hl in
+              let s2 = splat_lane_eq 8 known.args.idy known.splat-vidy.result l known.splat-vidy.ensures.value hl in
+              let s3 = splat_lane_eq 8 known.args.idz known.splat-vidz.result l known.splat-vidz.ensures.value hl in
+              let s4 = splat_lane_eq 8 known.args.iox known.splat-viox.result l known.splat-viox.ensures.value hl in
+              let s5 = splat_lane_eq 8 known.args.ioy known.splat-vioy.result l known.splat-vioy.ensures.value hl in
+              let s6 = splat_lane_eq 8 known.args.ioz known.splat-vioz.result l known.splat-vioz.ensures.value hl in
+              let s7 = splat_lane_eq 8 known.args.min_t known.splat-vmin_t.result l known.splat-vmin_t.ensures.value hl in
+              let s8 = splat_lane_eq 8 known.args.max_t known.splat-vmax_t.result l known.splat-vmax_t.ensures.value hl in
+              ( grind_qf only (hst0, hres.0, l1, l2, l3, l4, l5, l6, s1, s2, s3, s4, s5, s6, s7)
+              , grind_qf only (hst1, hres.1, l1, l2, l3, l4, l5, l6, s1, s2, s3, s4, s5, s6, s8)
+              , grind_qf only (hsth, hres.2, l1, l2, l3, l4, l5, l6, s1, s2, s3, s4, s5, s6, s7, s8)
+              )
+        ]
+    )
+
+pub aabb_intersect_slab_f32_batch_opt-slab_opt_tail-preserved {𝓁} : needs.aabb_intersect_slab_f32_batch_opt-slab_opt_tail-preserved-goal {𝓁}
+aabb_intersect_slab_f32_batch_opt-slab_opt_tail-preserved known =
+    let i = known.slab_opt_tail.i in
+    let prev = known.slab_opt_tail.invariant.4 in
+    let r = known.aabb_intersect_slab_f32_scalar-t0.result in
+    ( omega
+    , omega (length-set known.slab_opt_tail.t0_out i r.0)
+    , omega (length-set known.slab_opt_tail.t1_out i r.1)
+    , omega (length-set known.slab_opt_tail.hit_out i r.2)
+    , λ k hlt.
+        let c : (k < i) ⊎ (k ≡ i) = omega in
+        elim c [
+          | inl lt_i ↦
+              let p = prev k lt_i in
+              ( grind only (elements, p.0, lt_i)
+              , grind only (elements, p.1, lt_i)
+              , grind only (elements, p.2, lt_i)
+              )
+          | inr eq_i ↦
+              let hs = known.aabb_intersect_slab_f32_scalar-t0.ensures.value in
+              let ht0 : lane_f32 (set known.slab_opt_tail.t0_out i r.0) k ≡ r.0 =
+                  grind only (elements, eq_i, known.slab_opt_tail.invariant.1, known.slab_opt_tail-test.is) in
+              let ht1 : lane_f32 (set known.slab_opt_tail.t1_out i r.1) k ≡ r.1 =
+                  grind only (elements, eq_i, known.slab_opt_tail.invariant.2, known.slab_opt_tail-test.is) in
+              let hh : get_or (set known.slab_opt_tail.hit_out i r.2) k 0 ≡ r.2 =
+                  grind only (elements, eq_i, known.slab_opt_tail.invariant.3, known.slab_opt_tail-test.is) in
+              let ex0 = elem_lane_f32 known.args.pmin_x.now i k known.element-pmin_x.value eq_i known.element-pmin_x.is in
+              let ey0 = elem_lane_f32 known.args.pmin_y.now i k known.element-pmin_y.value eq_i known.element-pmin_y.is in
+              let ez0 = elem_lane_f32 known.args.pmin_z.now i k known.element-pmin_z.value eq_i known.element-pmin_z.is in
+              let ex1 = elem_lane_f32 known.args.pmax_x.now i k known.element-pmax_x.value eq_i known.element-pmax_x.is in
+              let ey1 = elem_lane_f32 known.args.pmax_y.now i k known.element-pmax_y.value eq_i known.element-pmax_y.is in
+              let ez1 = elem_lane_f32 known.args.pmax_z.now i k known.element-pmax_z.value eq_i known.element-pmax_z.is in
+              ( grind_qf only (ap canonicalize ht0, hs.0, ex0, ey0, ez0, ex1, ey1, ez1)
+              , grind_qf only (ap canonicalize ht1, hs.1, ex0, ey0, ez0, ex1, ey1, ez1)
+              , grind_qf only (hh, hs.2, ex0, ey0, ez0, ex1, ey1, ez1)
+              )
+        ]
+    )

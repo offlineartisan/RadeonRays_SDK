@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: MIT
+#![targets("x86_64-linux")]
+#![total]
+
+//! Formally proved (`#![total]`, `proved = True`, 0 axioms, 0 `unsafe`) AVX2 SIMD &
+//! branchless ordering kernels for `GPUOpen-LibrariesAndSDKs/RadeonRays_SDK` `bvh_analyzer`,
+//! proved bit-exact (0 ULP at `-ffp-contract=off`) against `radeonrays_sdk_base` specs:
+//! - Regime B: AVX2 `f32x8` `aabb_intersect_slab_f32_batch_opt` (reusing `dsp_core::{load_f32x8, store_f32x8}`)
+//! - Regime A: branchless 2-child BVH2 LIFO push ordering `bvh_order2_opt`
+
+use core::simd::prelude::*;
+use dsp_core::{load_f32x8, store_f32x8, store_u32x8};
+use radeonrays_sdk_base::{aabb_intersect_slab_f32_scalar, bvh_order2_base};
+
+ghost { from native.List use get_or };
+
+#[inline(always)]
+pub fn aabb_min_f32x8(a: f32x8, b: f32x8) -> f32x8
+    ensures {
+        (l : ℕ) → l < 8 →
+            specs.lane_f32 result l ≡ specs.robust_min_spec (specs.lane_f32 b l) (specs.lane_f32 a l)
+    }
+{
+    b.simd_lt(a).select(b, a)
+}
+
+#[inline(always)]
+pub fn aabb_max_f32x8(a: f32x8, b: f32x8) -> f32x8
+    ensures {
+        (l : ℕ) → l < 8 →
+            specs.lane_f32 result l ≡ specs.robust_max_spec (specs.lane_f32 b l) (specs.lane_f32 a l)
+    }
+{
+    a.simd_lt(b).select(b, a)
+}
+
+#[inline(always)]
+fn aabb_intersect_slab_f32x8(
+    pmin_x: f32x8, pmin_y: f32x8, pmin_z: f32x8,
+    pmax_x: f32x8, pmax_y: f32x8, pmax_z: f32x8,
+    vidx: f32x8, vidy: f32x8, vidz: f32x8,
+    viox: f32x8, vioy: f32x8, vioz: f32x8,
+    vmin_t: f32x8, vmax_t: f32x8,
+    u_one: u32x8, u_zero: u32x8,
+) -> (f32x8, f32x8, u32x8)
+    requires {
+        ((l : ℕ) → l < 8 → get_or u_one l 0 ≡ 1)
+        × ((l : ℕ) → l < 8 → get_or u_zero l 0 ≡ 0)
+    }
+    ensures {
+        (l : ℕ) → l < 8 →
+            let t0s = specs.aabb_slab_t0
+                (specs.lane_f32 pmin_x l) (specs.lane_f32 pmin_y l) (specs.lane_f32 pmin_z l)
+                (specs.lane_f32 pmax_x l) (specs.lane_f32 pmax_y l) (specs.lane_f32 pmax_z l)
+                (specs.lane_f32 vidx l) (specs.lane_f32 vidy l) (specs.lane_f32 vidz l)
+                (specs.lane_f32 viox l) (specs.lane_f32 vioy l) (specs.lane_f32 vioz l)
+                (specs.lane_f32 vmin_t l) in
+            let t1s = specs.aabb_slab_t1
+                (specs.lane_f32 pmin_x l) (specs.lane_f32 pmin_y l) (specs.lane_f32 pmin_z l)
+                (specs.lane_f32 pmax_x l) (specs.lane_f32 pmax_y l) (specs.lane_f32 pmax_z l)
+                (specs.lane_f32 vidx l) (specs.lane_f32 vidy l) (specs.lane_f32 vidz l)
+                (specs.lane_f32 viox l) (specs.lane_f32 vioy l) (specs.lane_f32 vioz l)
+                (specs.lane_f32 vmax_t l) in
+            (specs.clane_f32 result.0 l ≡ specs.canonicalize t0s)
+            × (specs.clane_f32 result.1 l ≡ specs.canonicalize t1s)
+            × (get_or result.2 l 0 ≡ specs.aabb_hit_flag t0s t1s)
+    }
+{
+    let fx = pmax_x * vidx + viox;
+    let fy = pmax_y * vidy + vioy;
+    let fz = pmax_z * vidz + vioz;
+    let nx = pmin_x * vidx + viox;
+    let ny = pmin_y * vidy + vioy;
+    let nz = pmin_z * vidz + vioz;
+    let txmax = aabb_max_f32x8(fx, nx);
+    let tymax = aabb_max_f32x8(fy, ny);
+    let tzmax = aabb_max_f32x8(fz, nz);
+    let txmin = aabb_min_f32x8(fx, nx);
+    let tymin = aabb_min_f32x8(fy, ny);
+    let tzmin = aabb_min_f32x8(fz, nz);
+    let t1 = aabb_min_f32x8(aabb_min_f32x8(aabb_min_f32x8(txmax, tymax), tzmax), vmax_t);
+    let t0 = aabb_max_f32x8(aabb_max_f32x8(aabb_max_f32x8(txmin, tymin), tzmin), vmin_t);
+    let hit = t0.simd_le(t1).select(u_one, u_zero);
+    (t0, t1, hit)
+}
+
+#[inline(never)]
+pub fn aabb_intersect_slab_f32_batch_opt(
+    pmin_x: &[f32], pmin_y: &[f32], pmin_z: &[f32],
+    pmax_x: &[f32], pmax_y: &[f32], pmax_z: &[f32],
+    idx: f32, idy: f32, idz: f32,
+    iox: f32, ioy: f32, ioz: f32,
+    min_t: f32, max_t: f32,
+    t0_out: &mut [f32], t1_out: &mut [f32], hit_out: &mut [u32],
+)
+    requires {
+        (length pmin_y.now ≡ length pmin_x.now)
+        × (length pmin_z.now ≡ length pmin_x.now)
+        × (length pmax_x.now ≡ length pmin_x.now)
+        × (length pmax_y.now ≡ length pmin_x.now)
+        × (length pmax_z.now ≡ length pmin_x.now)
+        × (length t0_out.old ≡ length pmin_x.now)
+        × (length t1_out.old ≡ length pmin_x.now)
+        × (length hit_out.old ≡ length pmin_x.now)
+    }
+    ensures len0 { length t0_out.new ≡ length pmin_x.now }
+    ensures len1 { length t1_out.new ≡ length pmin_x.now }
+    ensures lenh { length hit_out.new ≡ length pmin_x.now }
+    ensures elems {
+        (k : ℕ) → k < length pmin_x.now →
+            let t0s = specs.aabb_slab_t0
+                (specs.lane_f32 pmin_x.now k) (specs.lane_f32 pmin_y.now k) (specs.lane_f32 pmin_z.now k)
+                (specs.lane_f32 pmax_x.now k) (specs.lane_f32 pmax_y.now k) (specs.lane_f32 pmax_z.now k)
+                idx idy idz iox ioy ioz min_t in
+            let t1s = specs.aabb_slab_t1
+                (specs.lane_f32 pmin_x.now k) (specs.lane_f32 pmin_y.now k) (specs.lane_f32 pmin_z.now k)
+                (specs.lane_f32 pmax_x.now k) (specs.lane_f32 pmax_y.now k) (specs.lane_f32 pmax_z.now k)
+                idx idy idz iox ioy ioz max_t in
+            (specs.clane_f32 t0_out.new k ≡ specs.canonicalize t0s)
+            × (specs.clane_f32 t1_out.new k ≡ specs.canonicalize t1s)
+            × (get_or hit_out.new k 0 ≡ specs.aabb_hit_flag t0s t1s)
+    }
+{
+    let n = pmin_x.len();
+    let vidx = f32x8::splat(idx); let vidy = f32x8::splat(idy); let vidz = f32x8::splat(idz);
+    let viox = f32x8::splat(iox); let vioy = f32x8::splat(ioy); let vioz = f32x8::splat(ioz);
+    let vmin_t = f32x8::splat(min_t); let vmax_t = f32x8::splat(max_t);
+    let u_one = u32x8::splat(1u32);
+    let u_zero = u32x8::splat(0u32);
+    let mut i: usize = 0;
+    'slab_opt_main: while i + 8 <= n {
+        let (vt0, vt1, vh) = aabb_intersect_slab_f32x8(
+            load_f32x8(pmin_x, i), load_f32x8(pmin_y, i), load_f32x8(pmin_z, i),
+            load_f32x8(pmax_x, i), load_f32x8(pmax_y, i), load_f32x8(pmax_z, i),
+            vidx, vidy, vidz, viox, vioy, vioz, vmin_t, vmax_t, u_one, u_zero,
+        );
+        store_f32x8(t0_out, i, vt0);
+        store_f32x8(t1_out, i, vt1);
+        store_u32x8(hit_out, i, vh);
+        i += 8;
+    }
+    'slab_opt_tail: while i < n {
+        let (t0, t1, h) = aabb_intersect_slab_f32_scalar(
+            pmin_x[i], pmin_y[i], pmin_z[i],
+            pmax_x[i], pmax_y[i], pmax_z[i],
+            idx, idy, idz, iox, ioy, ioz, min_t, max_t,
+        );
+        t0_out[i] = t0;
+        t1_out[i] = t1;
+        hit_out[i] = h;
+        i += 1;
+    }
+}
+
+#[inline(never)]
+pub fn bvh_order2_opt(
+    hit0: bool, d0: u32, e0: u32,
+    hit1: bool, d1: u32, e1: u32,
+) -> (usize, u32, u32)
+    ensures {
+        (result.0 ≡ specs.order2_count hit0 hit1)
+        × (result.1 ≡ specs.order2_first_entry hit0 d0 e0 hit1 d1 e1)
+        × (result.2 ≡ specs.order2_second_entry hit0 d0 e0 hit1 d1 e1)
+    }
+{
+    let both = hit0 & hit1;
+    let swap = both & (d1 < d0);
+    let first = if swap { e1 } else if hit0 { e0 } else if hit1 { e1 } else { 0u32 };
+    let second = if swap { e0 } else if both { e1 } else { 0u32 };
+    let count: usize = (if hit0 { 1 } else { 0 }) + (if hit1 { 1 } else { 0 });
+    (count, first, second)
+}
+
+#[test]
+fn test_radeonrays_opt_parity()
+    panics_only_if { ⊤ }
+{
+    // Parity on 10 AABBs (covers 8-lane SIMD main loop + 2-element scalar tail)
+    let pmin_x = [1.0f32, -3.0, 5.0, 0.0, 2.0, -5.0, 10.0, -1.0, 1.0, 20.0];
+    let pmin_y = [-1.0f32; 10];
+    let pmin_z = [-1.0f32; 10];
+    let pmax_x = [3.0f32, -1.0, 7.0, 1.0, 4.0, -2.0, 12.0, 1.0, 2.0, 22.0];
+    let pmax_y = [1.0f32; 10];
+    let pmax_z = [1.0f32; 10];
+    let mut t0 = [0.0f32; 10];
+    let mut t1 = [0.0f32; 10];
+    let mut hit = [0u32; 10];
+    aabb_intersect_slab_f32_batch_opt(
+        &pmin_x, &pmin_y, &pmin_z,
+        &pmax_x, &pmax_y, &pmax_z,
+        1.0, 1.0e5, 1.0e5, 0.0, 0.0, 0.0,
+        0.0, 100.0,
+        &mut t0, &mut t1, &mut hit,
+    );
+    // Check representative SIMD lanes (0, 1, 7) and scalar tail (8, 9)
+    let (st0_0, st1_0, sh_0) = aabb_intersect_slab_f32_scalar(
+        pmin_x[0], pmin_y[0], pmin_z[0], pmax_x[0], pmax_y[0], pmax_z[0],
+        1.0, 1.0e5, 1.0e5, 0.0, 0.0, 0.0, 0.0, 100.0,
+    );
+    assert_eq!(t0[0], st0_0); assert_eq!(t1[0], st1_0); assert_eq!(hit[0], sh_0);
+    let (st0_1, st1_1, sh_1) = aabb_intersect_slab_f32_scalar(
+        pmin_x[1], pmin_y[1], pmin_z[1], pmax_x[1], pmax_y[1], pmax_z[1],
+        1.0, 1.0e5, 1.0e5, 0.0, 0.0, 0.0, 0.0, 100.0,
+    );
+    assert_eq!(t0[1], st0_1); assert_eq!(t1[1], st1_1); assert_eq!(hit[1], sh_1);
+    let (st0_7, st1_7, sh_7) = aabb_intersect_slab_f32_scalar(
+        pmin_x[7], pmin_y[7], pmin_z[7], pmax_x[7], pmax_y[7], pmax_z[7],
+        1.0, 1.0e5, 1.0e5, 0.0, 0.0, 0.0, 0.0, 100.0,
+    );
+    assert_eq!(t0[7], st0_7); assert_eq!(t1[7], st1_7); assert_eq!(hit[7], sh_7);
+    let (st0_8, st1_8, sh_8) = aabb_intersect_slab_f32_scalar(
+        pmin_x[8], pmin_y[8], pmin_z[8], pmax_x[8], pmax_y[8], pmax_z[8],
+        1.0, 1.0e5, 1.0e5, 0.0, 0.0, 0.0, 0.0, 100.0,
+    );
+    assert_eq!(t0[8], st0_8); assert_eq!(t1[8], st1_8); assert_eq!(hit[8], sh_8);
+    let (st0_9, st1_9, sh_9) = aabb_intersect_slab_f32_scalar(
+        pmin_x[9], pmin_y[9], pmin_z[9], pmax_x[9], pmax_y[9], pmax_z[9],
+        1.0, 1.0e5, 1.0e5, 0.0, 0.0, 0.0, 0.0, 100.0,
+    );
+    assert_eq!(t0[9], st0_9); assert_eq!(t1[9], st1_9); assert_eq!(hit[9], sh_9);
+
+    // Order2 parity across all boolean & ordering cases
+    assert_eq!(bvh_order2_opt(false, 5, 1, false, 3, 2), bvh_order2_base(false, 5, 1, false, 3, 2));
+    assert_eq!(bvh_order2_opt(true, 5, 1, false, 3, 2), bvh_order2_base(true, 5, 1, false, 3, 2));
+    assert_eq!(bvh_order2_opt(false, 5, 1, true, 3, 2), bvh_order2_base(false, 5, 1, true, 3, 2));
+    assert_eq!(bvh_order2_opt(true, 5, 1, true, 5, 2), bvh_order2_base(true, 5, 1, true, 5, 2));
+    assert_eq!(bvh_order2_opt(true, 2, 1, true, 9, 2), bvh_order2_base(true, 2, 1, true, 9, 2));
+    assert_eq!(bvh_order2_opt(true, 9, 1, true, 2, 2), bvh_order2_base(true, 9, 1, true, 2, 2));
+}

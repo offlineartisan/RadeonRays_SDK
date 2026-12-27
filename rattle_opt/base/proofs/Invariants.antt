@@ -1,0 +1,38 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.radeonrays_sdk_base.crate.given use aabb_intersect_slab_f32_batch_base-given
+from Rattle.radeonrays_sdk_base.specs use
+    aabb_hit_flag, aabb_slab_t0, aabb_slab_t1, canonicalize, clane_f32, lane_f32
+from native.List use get_or, length
+from std.Path use ◌≡◌
+
+abbrev pub aabb_intersect_slab_f32_batch_base {𝓁} : aabb_intersect_slab_f32_batch_base-given {𝓁, _}
+aabb_intersect_slab_f32_batch_base = record {
+  slab_base = λ now.
+      (now.i ≤ now.n)
+      × (length now.t0_out.old ≡ now.n)
+      × (length now.t1_out.old ≡ now.n)
+      × (length now.hit_out.old ≡ now.n)
+      × ((k : ℕ) → k < now.i →
+          (clane_f32 now.t0_out.old k ≡ canonicalize (aabb_slab_t0
+              (lane_f32 now.pmin_x.now k) (lane_f32 now.pmin_y.now k) (lane_f32 now.pmin_z.now k)
+              (lane_f32 now.pmax_x.now k) (lane_f32 now.pmax_y.now k) (lane_f32 now.pmax_z.now k)
+              now.idx now.idy now.idz now.iox now.ioy now.ioz now.min_t))
+          × (clane_f32 now.t1_out.old k ≡ canonicalize (aabb_slab_t1
+              (lane_f32 now.pmin_x.now k) (lane_f32 now.pmin_y.now k) (lane_f32 now.pmin_z.now k)
+              (lane_f32 now.pmax_x.now k) (lane_f32 now.pmax_y.now k) (lane_f32 now.pmax_z.now k)
+              now.idx now.idy now.idz now.iox now.ioy now.ioz now.max_t))
+          × (get_or now.hit_out.old k 0 ≡ aabb_hit_flag
+              (aabb_slab_t0
+                  (lane_f32 now.pmin_x.now k) (lane_f32 now.pmin_y.now k) (lane_f32 now.pmin_z.now k)
+                  (lane_f32 now.pmax_x.now k) (lane_f32 now.pmax_y.now k) (lane_f32 now.pmax_z.now k)
+                  now.idx now.idy now.idz now.iox now.ioy now.ioz now.min_t)
+              (aabb_slab_t1
+                  (lane_f32 now.pmin_x.now k) (lane_f32 now.pmin_y.now k) (lane_f32 now.pmin_z.now k)
+                  (lane_f32 now.pmax_x.now k) (lane_f32 now.pmax_y.now k) (lane_f32 now.pmax_z.now k)
+                  now.idx now.idy now.idz now.iox now.ioy now.ioz now.max_t)));
+  slab_base-measure = λ now. now.n - now.i;
+}

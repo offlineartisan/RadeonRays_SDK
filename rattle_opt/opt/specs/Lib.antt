@@ -1,0 +1,6 @@
+-- SPDX-License-Identifier: MIT
+-- Re-export specifications from radeonrays_sdk_base without duplication.
+
+pub from Rattle.radeonrays_sdk_base.specs use
+    aabb_hit_flag, aabb_slab_t0, aabb_slab_t1, canonicalize, clane_f32, lane_f32,
+    order2_count, order2_first_entry, order2_second_entry, robust_max_spec, robust_min_spec

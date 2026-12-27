@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: MIT
+#![targets("x86_64-linux")]
+#![total]
+
+//! Formally proved (`#![total]`, `proved = True`, 0 axioms, 0 `unsafe`) scalar base kernels
+//! modeling `GPUOpen-LibrariesAndSDKs/RadeonRays_SDK` `bvh_analyzer`:
+//! - Regime B: bit-exact IEEE-754 `bvh::Aabb::Intersect` slab test (unfused `a * b + c` matching
+//!   `bvh_analyzer/float3.h:142` and `bvh_analyzer/aabb.h:72-81`), reusing `dsp_core::{add32, mul32}`.
+//! - Regime A: exact 2-child BVH2 LIFO push ordering & bounded fixed-stack push (`bvh_analyzer/bvh.h:248-293`).
+
+use dsp_core::{add32, mul32};
+
+ghost { from native.List use get_or };
+
+#[inline(always)]
+pub fn aabb_min32(a: f32, b: f32) -> f32
+    ensures { result ≡ specs.robust_min_spec b a }
+{
+    if b < a { b } else { a }
+}
+
+#[inline(always)]
+pub fn aabb_max32(a: f32, b: f32) -> f32
+    ensures { result ≡ specs.robust_max_spec b a }
+{
+    if b > a { b } else { a }
+}
+
+#[inline(always)]
+pub fn aabb_intersect_slab_f32_scalar(
+    pmin_x: f32, pmin_y: f32, pmin_z: f32,
+    pmax_x: f32, pmax_y: f32, pmax_z: f32,
+    idx: f32, idy: f32, idz: f32,
+    iox: f32, ioy: f32, ioz: f32,
+    min_t: f32, max_t: f32,
+) -> (f32, f32, u32)
+    ensures {
+        (specs.canonicalize result.0 ≡ specs.canonicalize (specs.aabb_slab_t0
+            pmin_x pmin_y pmin_z pmax_x pmax_y pmax_z idx idy idz iox ioy ioz min_t))
+        × (specs.canonicalize result.1 ≡ specs.canonicalize (specs.aabb_slab_t1
+            pmin_x pmin_y pmin_z pmax_x pmax_y pmax_z idx idy idz iox ioy ioz max_t))
+        × (result.2 ≡ specs.aabb_hit_flag
+            (specs.aabb_slab_t0 pmin_x pmin_y pmin_z pmax_x pmax_y pmax_z idx idy idz iox ioy ioz min_t)
+            (specs.aabb_slab_t1 pmin_x pmin_y pmin_z pmax_x pmax_y pmax_z idx idy idz iox ioy ioz max_t))
+    }
+{
+    let fx = add32(mul32(pmax_x, idx), iox);
+    let fy = add32(mul32(pmax_y, idy), ioy);
+    let fz = add32(mul32(pmax_z, idz), ioz);
+    let nx = add32(mul32(pmin_x, idx), iox);
+    let ny = add32(mul32(pmin_y, idy), ioy);
+    let nz = add32(mul32(pmin_z, idz), ioz);
+    let txmax = aabb_max32(fx, nx);
+    let tymax = aabb_max32(fy, ny);
+    let tzmax = aabb_max32(fz, nz);
+    let txmin = aabb_min32(fx, nx);
+    let tymin = aabb_min32(fy, ny);
+    let tzmin = aabb_min32(fz, nz);
+    let t1 = aabb_min32(aabb_min32(aabb_min32(txmax, tymax), tzmax), max_t);
+    let t0 = aabb_max32(aabb_max32(aabb_max32(txmin, tymin), tzmin), min_t);
+    let hit: u32 = if t0 <= t1 { 1u32 } else { 0u32 };
+    (t0, t1, hit)
+}
+
+pub fn aabb_intersect_slab_f32_batch_base(
+    pmin_x: &[f32], pmin_y: &[f32], pmin_z: &[f32],
+    pmax_x: &[f32], pmax_y: &[f32], pmax_z: &[f32],
+    idx: f32, idy: f32, idz: f32,
+    iox: f32, ioy: f32, ioz: f32,
+    min_t: f32, max_t: f32,
+    t0_out: &mut [f32], t1_out: &mut [f32], hit_out: &mut [u32],
+)
+    requires {
+        (length pmin_y.now ≡ length pmin_x.now)
+        × (length pmin_z.now ≡ length pmin_x.now)
+        × (length pmax_x.now ≡ length pmin_x.now)
+        × (length pmax_y.now ≡ length pmin_x.now)
+        × (length pmax_z.now ≡ length pmin_x.now)
+        × (length t0_out.old ≡ length pmin_x.now)
+        × (length t1_out.old ≡ length pmin_x.now)
+        × (length hit_out.old ≡ length pmin_x.now)
+    }
+    ensures len0 { length t0_out.new ≡ length pmin_x.now }
+    ensures len1 { length t1_out.new ≡ length pmin_x.now }
+    ensures lenh { length hit_out.new ≡ length pmin_x.now }
+    ensures elems {
+        (k : ℕ) → k < length pmin_x.now →
+            (specs.clane_f32 t0_out.new k ≡ specs.canonicalize (specs.aabb_slab_t0
+                (specs.lane_f32 pmin_x.now k) (specs.lane_f32 pmin_y.now k) (specs.lane_f32 pmin_z.now k)
+                (specs.lane_f32 pmax_x.now k) (specs.lane_f32 pmax_y.now k) (specs.lane_f32 pmax_z.now k)
+                idx idy idz iox ioy ioz min_t))
+            × (specs.clane_f32 t1_out.new k ≡ specs.canonicalize (specs.aabb_slab_t1
+                (specs.lane_f32 pmin_x.now k) (specs.lane_f32 pmin_y.now k) (specs.lane_f32 pmin_z.now k)
+                (specs.lane_f32 pmax_x.now k) (specs.lane_f32 pmax_y.now k) (specs.lane_f32 pmax_z.now k)
+                idx idy idz iox ioy ioz max_t))
+            × (get_or hit_out.new k 0 ≡ specs.aabb_hit_flag
+                (specs.aabb_slab_t0
+                    (specs.lane_f32 pmin_x.now k) (specs.lane_f32 pmin_y.now k) (specs.lane_f32 pmin_z.now k)
+                    (specs.lane_f32 pmax_x.now k) (specs.lane_f32 pmax_y.now k) (specs.lane_f32 pmax_z.now k)
+                    idx idy idz iox ioy ioz min_t)
+                (specs.aabb_slab_t1
+                    (specs.lane_f32 pmin_x.now k) (specs.lane_f32 pmin_y.now k) (specs.lane_f32 pmin_z.now k)
+                    (specs.lane_f32 pmax_x.now k) (specs.lane_f32 pmax_y.now k) (specs.lane_f32 pmax_z.now k)
+                    idx idy idz iox ioy ioz max_t))
+    }
+{
+    let n = pmin_x.len();
+    let mut i: usize = 0;
+    'slab_base: while i < n {
+        let (t0, t1, h) = aabb_intersect_slab_f32_scalar(
+            pmin_x[i], pmin_y[i], pmin_z[i],
+            pmax_x[i], pmax_y[i], pmax_z[i],
+            idx, idy, idz, iox, ioy, ioz, min_t, max_t,
+        );
+        t0_out[i] = t0;
+        t1_out[i] = t1;
+        hit_out[i] = h;
+        i += 1;
+    }
+}
+
+/// Bounded fixed-stack push preserving all existing entries `[0..sp)` and writing
+/// `e0` (and optionally `e1`) when `sp + count <= stack.len()`, otherwise returning
+/// `(sp, 1)` (overflow signal) with `stack` untouched.
+#[inline(always)]
+pub fn bvh_stack_push2_bounded(
+    stack: &mut [u32],
+    sp: usize,
+    count: usize,
+    e0: u32,
+    e1: u32,
+) -> (usize, u32)
+    requires { (sp ≤ length stack.old) × (count ≤ 2) }
+    ensures len { length stack.new ≡ length stack.old }
+    ensures overflow {
+        (length stack.old < sp + count) → (result.0 ≡ sp) × (result.1 ≡ 1)
+    }
+    ensures ok {
+        (sp + count ≤ length stack.old) →
+            (result.0 ≡ sp + count)
+            × (result.1 ≡ 0)
+            × ((k : ℕ) → k < sp → get_or stack.new k 0 ≡ get_or stack.old k 0)
+            × ((1 ≤ count) → get_or stack.new sp 0 ≡ e0)
+            × ((count ≡ 2) → get_or stack.new (sp + 1) 0 ≡ e1)
+    }
+{
+    let cap = stack.len();
+    if cap - sp < count {
+        return (sp, 1u32);
+    }
+    if count >= 1 {
+        stack[sp] = e0;
+    }
+    if count == 2 {
+        stack[sp + 1] = e1;
+    }
+    (sp + count, 0u32)
+}
+
+#[inline(always)]
+pub fn bvh_order2_base(
+    hit0: bool, d0: u32, e0: u32,
+    hit1: bool, d1: u32, e1: u32,
+) -> (usize, u32, u32)
+    ensures {
+        (result.0 ≡ specs.order2_count hit0 hit1)
+        × (result.1 ≡ specs.order2_first_entry hit0 d0 e0 hit1 d1 e1)
+        × (result.2 ≡ specs.order2_second_entry hit0 d0 e0 hit1 d1 e1)
+    }
+{
+    if hit0 {
+        if hit1 {
+            if d0 <= d1 { (2, e0, e1) } else { (2, e1, e0) }
+        } else {
+            (1, e0, 0u32)
+        }
+    } else if hit1 {
+        (1, e1, 0u32)
+    } else {
+        (0, 0u32, 0u32)
+    }
+}
+
+#[test]
+fn test_radeonrays_base_smoke()
+    panics_only_if { ⊤ }
+{
+    // Positive ray hitting unit box [1, 3] x [-1, 1] x [-1, 1]
+    let (t0, t1, h) = aabb_intersect_slab_f32_scalar(
+        1.0, -1.0, -1.0, 3.0, 1.0, 1.0,
+        1.0, 1.0e5, 1.0e5, 0.0, 0.0, 0.0,
+        0.0, 100.0,
+    );
+    assert_eq!(t0, 1.0);
+    assert_eq!(t1, 3.0);
+    assert_eq!(h, 1u32);
+
+    // Negative ray hitting box [-3, -1] x [-1, 1] x [-1, 1]
+    let (nt0, nt1, nh) = aabb_intersect_slab_f32_scalar(
+        -3.0, -1.0, -1.0, -1.0, 1.0, 1.0,
+        -1.0, 1.0e5, 1.0e5, 0.0, 0.0, 0.0,
+        0.0, 100.0,
+    );
+    assert_eq!(nt0, 1.0);
+    assert_eq!(nt1, 3.0);
+    assert_eq!(nh, 1u32);
+
+    // Bounded stack push + overflow check
+    let mut st = [99u32; 4];
+    let (sp1, ov1) = bvh_stack_push2_bounded(&mut st, 0, 2, 10u32, 20u32);
+    assert_eq!(sp1, 2);
+    assert_eq!(ov1, 0u32);
+    assert_eq!(st[0], 10u32);
+    assert_eq!(st[1], 20u32);
+    let (sp2, ov2) = bvh_stack_push2_bounded(&mut st, 3, 2, 30u32, 40u32);
+    assert_eq!(sp2, 3);
+    assert_eq!(ov2, 1u32);
+
+    // Tie-preserving LIFO order2 check
+    assert_eq!(bvh_order2_base(true, 5u32, 11u32, true, 5u32, 22u32), (2, 11u32, 22u32));
+    assert_eq!(bvh_order2_base(true, 9u32, 11u32, true, 3u32, 22u32), (2, 22u32, 11u32));
+}
